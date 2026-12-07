@@ -234,6 +234,7 @@
 #include "Ap4FileByteStream.h"
 #include "Ap4Movie.h"
 #include "Ap4Track.h"
+#include "Ap4SeekIndex.h"
 #include "Ap4File.h"
 #include "Ap4FileWriter.h"
 #include "Ap4FileCopier.h"

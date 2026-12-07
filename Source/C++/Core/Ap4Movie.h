@@ -37,6 +37,7 @@
 #include "Ap4MvhdAtom.h"
 #include "Ap4Track.h"
 #include "Ap4List.h"
+#include "Ap4SeekIndex.h"
 
 /*----------------------------------------------------------------------
 |   class references
@@ -69,6 +70,27 @@ public:
     AP4_UI64     GetDuration();
     AP4_UI32     GetDurationMs();
     bool         HasFragments();
+
+    AP4_Result   BuildSeekIndex(bool force = false, bool validate = false);
+    AP4_Result   BuildSeekIndex(AP4_ByteStream& stream, bool force = false);
+    AP4_Result   BuildIndex(bool force = false) { return BuildSeekIndex(force, false); }
+    AP4_SeekIndex* GetSeekIndex() { return m_SeekIndex; }
+    const AP4_SeekIndex* GetSeekIndex() const { return m_SeekIndex; }
+    AP4_SeekIndex* GetIndex() { return m_SeekIndex; }
+    const AP4_SeekIndex* GetIndex() const { return m_SeekIndex; }
+    AP4_Result   ClearSeekIndex();
+    AP4_Result   ValidateSeekIndex(bool deep = false);
+    AP4_Result   ValidateIndex(bool deep = false) { return ValidateSeekIndex(deep); }
+    AP4_IndexState GetSeekIndexState() const;
+    AP4_Result   SeekTrack(AP4_UI32 track_id,
+                          AP4_UI32 time_ms,
+                          bool before,
+                          AP4_KeyframeIndexEntry& entry,
+                          bool build_if_missing = true);
+    AP4_Result   SeekToTime(AP4_UI32 time_ms,
+                             bool before,
+                             AP4_Array<AP4_KeyframeIndexEntry>& entries,
+                             bool build_if_missing = true);
     
 private:
     // members
@@ -76,6 +98,7 @@ private:
     bool                m_MoovAtomIsOwned;
     AP4_MvhdAtom*       m_MvhdAtom;
     AP4_List<AP4_Track> m_Tracks;
+    AP4_SeekIndex*      m_SeekIndex;
 };
 
 #endif // _AP4_MOVIE_H_

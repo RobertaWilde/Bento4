@@ -65,7 +65,8 @@ AP4_Track::AP4_Track(Type             type,
     m_SampleTableIsOwned(true),
     m_MovieTimeScale(movie_time_scale ? 
                      movie_time_scale : 
-                     AP4_TRACK_DEFAULT_MOVIE_TIMESCALE)
+                     AP4_TRACK_DEFAULT_MOVIE_TIMESCALE),
+    m_SeekIndex(NULL)
 {
     // compute the default volume value
     unsigned int volume = 0;
@@ -138,7 +139,8 @@ AP4_Track::AP4_Track(AP4_SampleTable* sample_table,
     m_SampleTableIsOwned(true),
     m_MovieTimeScale(movie_time_scale ? 
                      movie_time_scale : 
-                     AP4_TRACK_DEFAULT_MOVIE_TIMESCALE)
+                     AP4_TRACK_DEFAULT_MOVIE_TIMESCALE),
+    m_SeekIndex(NULL)
 {
     // compute the handler type and name
     AP4_Atom::Type hdlr_type;
@@ -209,7 +211,8 @@ AP4_Track::AP4_Track(AP4_TrakAtom&   atom,
     m_Type(TYPE_UNKNOWN),
     m_SampleTable(NULL),
     m_SampleTableIsOwned(true),
-    m_MovieTimeScale(movie_time_scale)
+    m_MovieTimeScale(movie_time_scale),
+    m_SeekIndex(NULL)
 {
     // find the handler type
     AP4_Atom* sub = atom.FindChild("mdia/hdlr");
@@ -250,6 +253,7 @@ AP4_Track::AP4_Track(AP4_TrakAtom&   atom,
 +---------------------------------------------------------------------*/
 AP4_Track::~AP4_Track()
 {
+    delete m_SeekIndex;
     if (m_TrakAtomIsOwned) delete m_TrakAtom;
     if (m_SampleTableIsOwned) delete m_SampleTable;
 }
@@ -497,6 +501,185 @@ AP4_Track::GetNearestSyncSampleIndex(AP4_Ordinal index, bool before /* = true */
 {
     if (m_SampleTable == NULL) return index;
     return m_SampleTable->GetNearestSyncSampleIndex(index, before);
+}
+
+static AP4_Result
+AP4_SeekFallbackSampleIndex(AP4_Track&    track,
+                             AP4_UI32      time_ms,
+                             AP4_Ordinal&  sample_index)
+{
+    AP4_Result result = track.GetSampleIndexForTimeStampMs(time_ms, sample_index);
+    if (AP4_SUCCEEDED(result)) return AP4_SUCCESS;
+
+    AP4_UI32 time_scale = track.GetMediaTimeScale();
+    AP4_UI64 target = AP4_ConvertTime((AP4_UI64)time_ms, 1000, time_scale);
+    AP4_Cardinal sample_count = track.GetSampleCount();
+    sample_index = 0;
+
+    AP4_Sample sample;
+    for (AP4_Ordinal index = 0; index < sample_count; ++index) {
+        result = track.GetSample(index, sample);
+        if (AP4_FAILED(result)) return result;
+        if (sample.GetDts() > target) break;
+        sample_index = index;
+    }
+    return AP4_SUCCESS;
+}
+
+static AP4_Result
+AP4_SeekUsingSampleTable(AP4_Track&               track,
+                         AP4_UI32                 time_ms,
+                         bool                     before,
+                         AP4_KeyframeIndexEntry&  entry)
+{
+    if (track.GetSampleTable() == NULL) return AP4_ERROR_INVALID_STATE;
+
+    AP4_Ordinal sample_index = 0;
+    AP4_Result result = AP4_SeekFallbackSampleIndex(track, time_ms, sample_index);
+    if (AP4_FAILED(result)) return result;
+
+    AP4_Ordinal sync_index = track.GetNearestSyncSampleIndex(sample_index, before);
+    AP4_Sample sample;
+    result = track.GetSample(sync_index, sample);
+    if (AP4_FAILED(result)) return result;
+
+    entry = AP4_KeyframeIndexEntry(track.GetId(),
+                                   sample.GetDts(),
+                                   sample.GetCts(),
+                                   track.GetMediaTimeScale(),
+                                   sync_index,
+                                   sample.GetOffset(),
+                                   sample.GetSize(),
+                                   AP4_INDEX_STATE_FALLBACK);
+    return AP4_SUCCESS;
+}
+
+AP4_Result
+AP4_Track::BuildSeekIndex(bool force)
+{
+    if (m_SeekIndex != NULL && !force) return AP4_SUCCESS;
+
+    AP4_SeekIndex* index = new AP4_SeekIndex();
+    AP4_Result result = index->Build(*this, true);
+    if (AP4_FAILED(result)) {
+        delete index;
+        return result;
+    }
+
+    delete m_SeekIndex;
+    m_SeekIndex = index;
+    return AP4_SUCCESS;
+}
+
+AP4_Result
+AP4_Track::ClearSeekIndex()
+{
+    delete m_SeekIndex;
+    m_SeekIndex = NULL;
+    return AP4_SUCCESS;
+}
+
+AP4_IndexState
+AP4_Track::GetSeekIndexState() const
+{
+    if (m_SeekIndex == NULL) return AP4_INDEX_STATE_MISSING;
+    return m_SeekIndex->GetTrackState(GetId());
+}
+
+AP4_Result
+AP4_Track::ValidateSeekIndex(bool deep)
+{
+    if (m_SeekIndex == NULL) return AP4_ERROR_INVALID_STATE;
+    return m_SeekIndex->Validate(*this, deep);
+}
+
+AP4_Result
+AP4_Track::ValidateIndexEntry(const AP4_KeyframeIndexEntry& entry, bool deep)
+{
+    if (m_SampleTable == NULL) return AP4_ERROR_INVALID_STATE;
+    if (entry.m_TrackId != GetId()) return AP4_ERROR_INVALID_PARAMETERS;
+    if (entry.m_TimeScale != GetMediaTimeScale()) return AP4_ERROR_INVALID_FORMAT;
+    if (entry.m_SampleIndex >= GetSampleCount()) return AP4_ERROR_OUT_OF_RANGE;
+    if (!deep) return AP4_SUCCESS;
+
+    AP4_Sample sample;
+    AP4_Result result = GetSample(entry.m_SampleIndex, sample);
+    if (AP4_FAILED(result)) return result;
+    if (sample.GetOffset() != entry.m_Offset ||
+        sample.GetSize() != entry.m_Size ||
+        sample.GetDts() != entry.m_KeyframeTime ||
+        sample.GetCts() != entry.m_KeyframeCts ||
+        !sample.IsSync()) {
+        return AP4_ERROR_INVALID_FORMAT;
+    }
+    return AP4_SUCCESS;
+}
+
+AP4_Result
+AP4_Track::SeekToTime(AP4_UI32 time_ms,
+                      bool before,
+                      AP4_KeyframeIndexEntry& entry,
+                      bool build_if_missing)
+{
+    if (build_if_missing && m_SeekIndex == NULL) {
+        AP4_Result build_result = BuildSeekIndex(false);
+        if (AP4_FAILED(build_result)) return build_result;
+    }
+
+    if (m_SeekIndex != NULL) {
+        AP4_IndexState state = m_SeekIndex->GetTrackState(GetId());
+        if (state == AP4_INDEX_STATE_VALID ||
+            state == AP4_INDEX_STATE_FALLBACK) {
+            AP4_KeyframeIndexEntry selected;
+            AP4_Result result = m_SeekIndex->SeekMs(GetId(), time_ms, before, selected);
+            if (AP4_SUCCEEDED(result) &&
+                AP4_SUCCEEDED(ValidateIndexEntry(selected, true))) {
+                entry = selected;
+                if (entry.m_IndexState == AP4_INDEX_STATE_MISSING) {
+                    entry.m_IndexState = AP4_INDEX_STATE_VALID;
+                }
+                return AP4_SUCCESS;
+            }
+        }
+
+        if (state == AP4_INDEX_STATE_NO_KEYFRAMES) {
+            AP4_Result result = AP4_SeekUsingSampleTable(*this, time_ms, before, entry);
+            if (AP4_SUCCEEDED(result)) {
+                entry.m_IndexState = AP4_INDEX_STATE_NO_KEYFRAMES;
+            }
+            return result;
+        }
+    }
+
+    return AP4_SeekUsingSampleTable(*this, time_ms, before, entry);
+}
+
+AP4_Result
+AP4_Track::SeekToTime(AP4_UI32 time_ms,
+                      bool before,
+                      AP4_Ordinal& sample_index,
+                      bool build_if_missing)
+{
+    AP4_KeyframeIndexEntry entry;
+    AP4_Result result = SeekToTime(time_ms, before, entry, build_if_missing);
+    if (AP4_FAILED(result)) return result;
+    sample_index = entry.m_SampleIndex;
+    return AP4_SUCCESS;
+}
+
+AP4_Result
+AP4_Track::Seek(AP4_UI32 time_ms,
+                bool before,
+                AP4_Sample& sample,
+                AP4_KeyframeIndexEntry* index_entry,
+                bool build_if_missing)
+{
+    AP4_KeyframeIndexEntry local_entry;
+    AP4_KeyframeIndexEntry& selected_entry =
+        index_entry != NULL ? *index_entry : local_entry;
+    AP4_Result result = SeekToTime(time_ms, before, selected_entry, build_if_missing);
+    if (AP4_FAILED(result)) return result;
+    return GetSample(selected_entry.m_SampleIndex, sample);
 }
 
 /*----------------------------------------------------------------------

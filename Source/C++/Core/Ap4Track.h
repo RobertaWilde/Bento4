@@ -34,6 +34,7 @@
 +---------------------------------------------------------------------*/
 #include "Ap4Types.h"
 #include "Ap4Array.h"
+#include "Ap4SeekIndex.h"
 
 /*----------------------------------------------------------------------
 |   forward declarations
@@ -122,6 +123,36 @@ class AP4_Track {
     AP4_Result   GetSampleIndexForTimeStampMs(AP4_UI32     ts_ms,
                                               AP4_Ordinal& index);
     AP4_Ordinal  GetNearestSyncSampleIndex(AP4_Ordinal index, bool before=true);
+    AP4_SeekIndex* GetSeekIndex() const { return m_SeekIndex; }
+    AP4_SeekIndex* GetIndex() const { return m_SeekIndex; }
+    AP4_Result BuildSeekIndex(bool force = false);
+    AP4_Result BuildIndex(bool force = false) { return BuildSeekIndex(force); }
+    AP4_Result BuildKeyframeIndex(bool force = false) { return BuildSeekIndex(force); }
+    AP4_Result ClearSeekIndex();
+    AP4_Result ValidateSeekIndex(bool deep = false);
+    AP4_Result ValidateIndex(bool deep = false) { return ValidateSeekIndex(deep); }
+    AP4_IndexState GetSeekIndexState() const;
+    AP4_Result ValidateIndexEntry(const AP4_KeyframeIndexEntry& entry,
+                                 bool deep = false);
+    AP4_Result SeekToTime(AP4_UI32 time_ms,
+                          bool before,
+                          AP4_KeyframeIndexEntry& entry,
+                          bool build_if_missing = true);
+    AP4_Result SeekToTime(AP4_UI32 time_ms,
+                          bool before,
+                          AP4_Ordinal& sample_index,
+                          bool build_if_missing = true);
+    AP4_Result SeekToTimeMs(AP4_UI32 time_ms,
+                            bool before,
+                            AP4_KeyframeIndexEntry& entry,
+                            bool build_if_missing = true) {
+        return SeekToTime(time_ms, before, entry, build_if_missing);
+    }
+    AP4_Result Seek(AP4_UI32 time_ms,
+                    bool before,
+                    AP4_Sample& sample,
+                    AP4_KeyframeIndexEntry* index_entry = NULL,
+                    bool build_if_missing = true);
     AP4_SampleDescription* GetSampleDescription(AP4_Ordinal index);
     AP4_Cardinal           GetSampleDescriptionCount();
     AP4_SampleTable*       GetSampleTable() { return m_SampleTable; }
@@ -146,6 +177,7 @@ class AP4_Track {
     AP4_SampleTable* m_SampleTable;
     bool             m_SampleTableIsOwned;
     AP4_UI32         m_MovieTimeScale;
+    AP4_SeekIndex*   m_SeekIndex;
 };
 
 #endif // _AP4_TRAK_H_

@@ -79,7 +79,8 @@ AP4_Movie::AP4_Movie(AP4_UI32 time_scale,
                      AP4_UI64 duration,
                      AP4_UI64 creation_time,
                      AP4_UI64 modification_time) :
-    m_MoovAtomIsOwned(true)
+    m_MoovAtomIsOwned(true),
+    m_SeekIndex(NULL)
 {
     m_MoovAtom = new AP4_MoovAtom();
     m_MvhdAtom = new AP4_MvhdAtom(creation_time,
@@ -96,7 +97,8 @@ AP4_Movie::AP4_Movie(AP4_UI32 time_scale,
 +---------------------------------------------------------------------*/
 AP4_Movie::AP4_Movie(AP4_MoovAtom* moov, AP4_ByteStream& sample_stream, bool transfer_moov_ownership) :
     m_MoovAtom(moov),
-    m_MoovAtomIsOwned(transfer_moov_ownership)
+    m_MoovAtomIsOwned(transfer_moov_ownership),
+    m_SeekIndex(NULL)
 {
     // ignore null atoms
     if (moov == NULL) return;
@@ -128,6 +130,7 @@ AP4_Movie::AP4_Movie(AP4_MoovAtom* moov, AP4_ByteStream& sample_stream, bool tra
 +---------------------------------------------------------------------*/
 AP4_Movie::~AP4_Movie()
 {
+    delete m_SeekIndex;
     m_Tracks.DeleteReferences();
     if (m_MoovAtomIsOwned) delete m_MoovAtom;
 }
@@ -252,4 +255,142 @@ AP4_Movie::HasFragments()
     } else {
         return false;
     }
+}
+
+AP4_Result
+AP4_Movie::BuildSeekIndex(bool force, bool validate)
+{
+    if (m_SeekIndex != NULL && !force) return AP4_SUCCESS;
+
+    AP4_List<AP4_Track>& tracks = GetTracks();
+    for (AP4_List<AP4_Track>::Item* item = tracks.FirstItem();
+         item != NULL;
+         item = item->GetNext()) {
+        AP4_Track* track = item->GetData();
+        if (track == NULL) continue;
+        AP4_Result result = track->BuildSeekIndex(force);
+        if (AP4_FAILED(result)) return result;
+    }
+
+    AP4_SeekIndex* index = new AP4_SeekIndex();
+    for (AP4_List<AP4_Track>::Item* item = tracks.FirstItem();
+         item != NULL;
+         item = item->GetNext()) {
+        AP4_Track* track = item->GetData();
+        if (track == NULL) continue;
+        AP4_SeekIndex* track_index = track->GetSeekIndex();
+        AP4_IndexState state = track_index != NULL
+                               ? track_index->GetTrackState(track->GetId())
+                               : AP4_INDEX_STATE_MISSING;
+        AP4_Result result = index->AddTrack(track->GetId(),
+                                           track->GetMediaTimeScale(),
+                                           track->GetSampleCount(),
+                                           state);
+        if (AP4_FAILED(result)) {
+            delete index;
+            return result;
+        }
+        if (track_index != NULL) {
+            AP4_Cardinal count = track_index->GetEntryCount(track->GetId());
+            for (AP4_Ordinal local = 0; local < count; ++local) {
+                result = index->AddEntry(track_index->GetEntry(track->GetId(), local));
+                if (AP4_FAILED(result)) {
+                    delete index;
+                    return result;
+                }
+            }
+            index->SetTrackState(track->GetId(), state);
+        }
+    }
+
+    delete m_SeekIndex;
+    m_SeekIndex = index;
+    if (validate) return ValidateSeekIndex(true);
+    return AP4_SUCCESS;
+}
+
+AP4_Result
+AP4_Movie::BuildSeekIndex(AP4_ByteStream& stream, bool force)
+{
+    (void)stream;
+    return BuildSeekIndex(force, false);
+}
+
+AP4_Result
+AP4_Movie::ClearSeekIndex()
+{
+    delete m_SeekIndex;
+    m_SeekIndex = NULL;
+    return AP4_SUCCESS;
+}
+
+AP4_IndexState
+AP4_Movie::GetSeekIndexState() const
+{
+    return m_SeekIndex != NULL ? m_SeekIndex->GetState()
+                               : AP4_INDEX_STATE_MISSING;
+}
+
+AP4_Result
+AP4_Movie::ValidateSeekIndex(bool deep)
+{
+    if (m_SeekIndex == NULL) return AP4_ERROR_INVALID_STATE;
+    return m_SeekIndex->Validate(*this, deep);
+}
+
+AP4_Result
+AP4_Movie::SeekTrack(AP4_UI32 track_id,
+                     AP4_UI32 time_ms,
+                     bool before,
+                     AP4_KeyframeIndexEntry& entry,
+                     bool build_if_missing)
+{
+    AP4_Track* track = GetTrack(track_id);
+    if (track == NULL) return AP4_ERROR_NO_SUCH_ITEM;
+
+    if (build_if_missing && track->GetSeekIndex() == NULL) {
+        AP4_Result result = track->BuildSeekIndex(false);
+        if (AP4_FAILED(result)) return result;
+    }
+
+    if (m_SeekIndex != NULL) {
+        AP4_IndexState state = m_SeekIndex->GetTrackState(track_id);
+        if (state == AP4_INDEX_STATE_VALID || state == AP4_INDEX_STATE_FALLBACK) {
+            AP4_KeyframeIndexEntry selected;
+            AP4_Result result = m_SeekIndex->SeekMs(track_id, time_ms, before, selected);
+            if (AP4_SUCCEEDED(result) &&
+                AP4_SUCCEEDED(track->ValidateIndexEntry(selected, true))) {
+                entry = selected;
+                return AP4_SUCCESS;
+            }
+        }
+    }
+
+    return track->SeekToTime(time_ms, before, entry, build_if_missing);
+}
+
+AP4_Result
+AP4_Movie::SeekToTime(AP4_UI32 time_ms,
+                      bool before,
+                      AP4_Array<AP4_KeyframeIndexEntry>& entries,
+                      bool build_if_missing)
+{
+    entries.Clear();
+    AP4_List<AP4_Track>& tracks = GetTracks();
+    for (AP4_List<AP4_Track>::Item* item = tracks.FirstItem();
+         item != NULL;
+         item = item->GetNext()) {
+        AP4_Track* track = item->GetData();
+        if (track == NULL) continue;
+        AP4_KeyframeIndexEntry entry;
+        AP4_Result result = SeekTrack(track->GetId(),
+                                      time_ms,
+                                      before,
+                                      entry,
+                                      build_if_missing);
+        if (AP4_FAILED(result)) return result;
+        result = entries.Append(entry);
+        if (AP4_FAILED(result)) return result;
+    }
+    return AP4_SUCCESS;
 }

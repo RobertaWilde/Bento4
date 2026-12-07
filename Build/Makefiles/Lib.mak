@@ -64,6 +64,7 @@ CORE_SOURCES = 								\
     Ap4SampleTable.cpp                      \
     Ap4SchmAtom.cpp                         \
     Ap4SdpAtom.cpp                          \
+    Ap4SeekIndex.cpp                        \
     Ap4SLConfigDescriptor.cpp               \
     Ap4SmhdAtom.cpp                         \
     Ap4StcoAtom.cpp                         \
