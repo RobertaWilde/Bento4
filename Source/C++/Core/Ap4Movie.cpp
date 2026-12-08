@@ -37,6 +37,7 @@
 #include "Ap4AtomFactory.h"
 #include "Ap4Movie.h"
 #include "Ap4MetaData.h"
+#include "Ap4Chapters.h"
 
 /*----------------------------------------------------------------------
 |   AP4_TrackFinderById
@@ -252,4 +253,47 @@ AP4_Movie::HasFragments()
     } else {
         return false;
     }
+}
+
+/*----------------------------------------------------------------------
+|   AP4_Movie::WrapChapters
++---------------------------------------------------------------------*/
+AP4_Result
+AP4_Movie::WrapChapters(const AP4_ChapterTable& chapters,
+                        bool write_quicktime_track,
+                        bool apply_fallbacks,
+                        bool create_default_if_empty)
+{
+    AP4_ChapterTable mutable_chapters(chapters);
+    return mutable_chapters.Wrap(*this,
+                                 write_quicktime_track,
+                                 apply_fallbacks,
+                                 create_default_if_empty);
+}
+
+/*----------------------------------------------------------------------
+|   AP4_Movie::ReadChapters
++---------------------------------------------------------------------*/
+AP4_Result
+AP4_Movie::ReadChapters(AP4_ChapterTable& chapters,
+                        bool fallback_to_quicktime_track,
+                        bool create_default_if_empty)
+{
+    AP4_ChapterMetadata metadata;
+    AP4_Result result = metadata.Read(*this,
+                                      fallback_to_quicktime_track,
+                                      create_default_if_empty);
+    if (AP4_FAILED(result)) return result;
+    chapters = metadata.GetChapters();
+    return AP4_SUCCESS;
+}
+
+/*----------------------------------------------------------------------
+|   AP4_Movie::ValidateChapters
++---------------------------------------------------------------------*/
+AP4_Result
+AP4_Movie::ValidateChapters(const AP4_ChapterTable& chapters,
+                            bool check_track_refs)
+{
+    return chapters.Validate(*this, check_track_refs);
 }

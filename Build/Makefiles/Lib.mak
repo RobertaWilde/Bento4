@@ -119,6 +119,7 @@ CORE_SOURCES = 								\
     Ap4Ac4Utils.cpp                         \
     Ap4AinfAtom.cpp                         \
     Ap4BlocAtom.cpp                         \
+    Ap4Chapters.cpp                         \
     Ap4PsshAtom.cpp			                \
     Ap4Dec3Atom.cpp                         \
     Ap4Dac4Atom.cpp                         \

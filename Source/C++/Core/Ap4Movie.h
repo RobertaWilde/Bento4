@@ -44,6 +44,7 @@
 class AP4_ByteStream;
 class AP4_AtomInspector;
 class AP4_MetaData;
+class AP4_ChapterTable;
 
 /*----------------------------------------------------------------------
 |   AP4_Movie
@@ -69,6 +70,35 @@ public:
     AP4_UI64     GetDuration();
     AP4_UI32     GetDurationMs();
     bool         HasFragments();
+    AP4_Result   WrapChapters(const AP4_ChapterTable& chapters,
+                              bool write_quicktime_track = true,
+                              bool apply_fallbacks = true,
+                              bool create_default_if_empty = false);
+    AP4_Result   SetChapters(const AP4_ChapterTable& chapters,
+                             bool write_quicktime_track = true,
+                             bool apply_fallbacks = true,
+                             bool create_default_if_empty = false) {
+        return WrapChapters(chapters,
+                            write_quicktime_track,
+                            apply_fallbacks,
+                            create_default_if_empty);
+    }
+    AP4_Result   ReadChapters(AP4_ChapterTable& chapters,
+                              bool fallback_to_quicktime_track = true,
+                              bool create_default_if_empty = false);
+    AP4_Result   GetChapters(AP4_ChapterTable& chapters,
+                             bool fallback_to_quicktime_track = true,
+                             bool create_default_if_empty = false) {
+        return ReadChapters(chapters,
+                            fallback_to_quicktime_track,
+                            create_default_if_empty);
+    }
+    AP4_Result   ValidateChapters(const AP4_ChapterTable& chapters,
+                                  bool check_track_refs = true);
+    AP4_Result   CheckChapterConsistency(const AP4_ChapterTable& chapters,
+                                         bool check_track_refs = true) {
+        return ValidateChapters(chapters, check_track_refs);
+    }
     
 private:
     // members

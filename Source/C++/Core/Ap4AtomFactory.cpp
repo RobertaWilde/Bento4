@@ -109,6 +109,7 @@
 #include "Ap4SbgpAtom.h"
 #include "Ap4SgpdAtom.h"
 #include "Ap4ColrAtom.h"
+#include "Ap4Chapters.h"
 
 /*----------------------------------------------------------------------
 |   AP4_AtomFactory::~AP4_AtomFactory
@@ -779,6 +780,15 @@ AP4_AtomFactory::CreateAtomFromStream(AP4_ByteStream& stream,
             if (atom_is_large) return AP4_ERROR_INVALID_FORMAT;
             if (GetContext() == AP4_ATOM_TYPE_AC_4 || GetContext() == AP4_ATOM_TYPE_ENCA) {
                 atom = AP4_Dac4Atom::Create(size_32, stream);
+            }
+            break;
+
+          case AP4_ATOM_TYPE_CHPL:
+            if (atom_is_large) return AP4_ERROR_INVALID_FORMAT;
+            if (GetContext() == AP4_ATOM_TYPE_UDTA ||
+                GetContext() == AP4_ATOM_TYPE_MOOV ||
+                GetContext() == 0) {
+                atom = AP4_ChplAtom::Create(size_32, stream);
             }
             break;
 
